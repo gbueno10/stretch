@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Stretch — Canvas</title>
+<script>
+/* Diagnostics: must be the very first script to run, before anything else can fail. */
+(function(){
+  window.__stretchMounted = false;
+  var banner = null;
+  function showBanner(msg){
+    if(!banner){
+      banner = document.createElement('div');
+      banner.setAttribute('style','position:fixed;top:0;left:0;right:0;z-index:99999;'+
+        'background:#c62828;color:#fff;font:12px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;'+
+        'padding:8px 12px;white-space:pre-wrap;');
+      (document.body||document.documentElement).appendChild(banner);
+    }
+    banner.textContent += (banner.textContent?'\n':'') + msg;
+  }
+  window.addEventListener('error', function(e){
+    showBanner('Error: ' + (e && e.message ? e.message : e));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason;
+    showBanner('Unhandled rejection: ' + (r && r.message ? r.message : r));
+  });
+  setTimeout(function(){
+    if(!window.__stretchMounted){
+      showBanner('JavaScript bloqueado ou falhou neste viewer — abra o arquivo num navegador.');
+    }
+  }, 1000);
+})();
+</script>
+<style>
+:root{
+  --bg:#f6f6f8; --panel:#ffffff; --text:#1c1c1e; --muted:#6b6b70;
+  --border:#e3e3e7; --accent:#2f6fed; --accent-fg:#ffffff;
+  --shadow:0 1px 2px rgba(0,0,0,.06), 0 4px 12px rgba(0,0,0,.05);
+  --group-bg:rgba(47,111,237,.05); --group-border:rgba(47,111,237,.18);
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#0f0f12; --panel:#1a1a1e; --text:#ececef; --muted:#9a9aa4;
+    --border:#2b2b31; --accent:#6f9bff; --accent-fg:#0f0f12;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.35);
+    --group-bg:rgba(111,155,255,.06); --group-border:rgba(111,155,255,.2); }
+}
+:root[data-theme="light"]{ --bg:#f6f6f8; --panel:#fff; --text:#1c1c1e; --muted:#6b6b70;
+  --border:#e3e3e7; --accent:#2f6fed; --accent-fg:#fff;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.05);
+  --group-bg:rgba(47,111,237,.05); --group-border:rgba(47,111,237,.18); }
+:root[data-theme="dark"]{ --bg:#0f0f12; --panel:#1a1a1e; --text:#ececef; --muted:#9a9aa4;
+  --border:#2b2b31; --accent:#6f9bff; --accent-fg:#0f0f12;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.35);
+  --group-bg:rgba(111,155,255,.06); --group-border:rgba(111,155,255,.2); }
+
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{height:100%;}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  overflow:hidden;}
+button{font:inherit;color:inherit;}
+
+#app{position:fixed;inset:0;display:flex;flex-direction:column;}
+
+/* ---------- topbar ---------- */
+#topbar{display:flex;align-items:center;gap:10px;padding:8px 12px;
+  background:var(--panel);border-bottom:1px solid var(--border);z-index:20;flex-wrap:wrap;}
+#title{font-weight:600;font-size:13.5px;margin-right:auto;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:34vw;}
+.segmented{display:flex;gap:2px;background:var(--bg);border:1px solid var(--border);
+  border-radius:8px;padding:2px;}
+.segmented button{border:none;background:transparent;padding:4px 9px;border-radius:6px;
+  font-size:12px;color:var(--muted);cursor:pointer;line-height:1.3;}
+.segmented button.active{background:var(--accent);color:var(--accent-fg);}
+#levelIndicator{font-size:11.5px;color:var(--muted);white-space:nowrap;}
+#viewToggle button{border:1px solid var(--border);background:var(--bg);padding:5px 10px;
+  border-radius:7px;cursor:pointer;font-size:12px;}
+#viewToggle button.active{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);}
+#viewToggle{display:flex;gap:4px;}
+#helpBtn{width:26px;height:26px;border-radius:50%;border:1px solid var(--border);
+  background:var(--bg);cursor:pointer;font-size:13px;color:var(--muted);}
+
+/* ---------- canvas view ---------- */
+#canvasView{position:relative;flex:1;overflow:hidden;}
+#viewport{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;
+  background-image:radial-gradient(var(--border) 1px,transparent 1px);
+  background-size:28px 28px;}
+#viewport.dragging{cursor:grabbing;}
+#world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;
+  --counter:1;--edge-w:1.5px;}
+#groupsLayer,#nodesLayer{position:absolute;left:0;top:0;}
+#edgesLayer{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;}
+
+.group-rect{position:absolute;background:var(--group-bg);border:1px solid var(--group-border);
+  border-radius:16px;}
+.group-label{position:absolute;left:14px;top:10px;font-size:12px;font-weight:600;
+  color:var(--accent);opacity:.85;transform:scale(var(--counter));transform-origin:0 0;}
+
+.node{position:absolute;background:var(--panel);border:1px solid var(--border);
+  border-radius:12px;box-shadow:var(--shadow);padding:14px 16px;overflow:visible;
+  display:flex;flex-direction:column;}
+.node-title{flex:0 0 auto;font-weight:700;font-size:12px;line-height:1.3;margin:0 0 6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);
+  transform:scale(var(--counter));transform-origin:0 0;}
+.node-content{position:relative;flex:1;min-height:0;overflow:hidden;transition:opacity .15s ease;}
+.node-content.r-raw{overflow:auto;}
+.node-content.clipped:not(.r-raw)::after{content:"";position:absolute;left:0;right:0;
+  bottom:0;height:26px;background:linear-gradient(to bottom,transparent,var(--panel));
+  opacity:1;pointer-events:none;}
+.node-content::after{opacity:0;transition:opacity .15s ease;}
+
+.edge-path{stroke-width:var(--edge-w,1.5px);}
+.edge-label-inner{transform:scale(var(--counter));transform-origin:0 0;}
+
+/* per-node level controls (hover) */
+.node-ctrl{position:absolute;top:6px;right:8px;display:flex;gap:3px;align-items:center;
+  opacity:0;transition:opacity .15s ease;transform:scale(var(--counter));transform-origin:100% 0;}
+.node:hover .node-ctrl,.node-ctrl.pinned{opacity:1;}
+.node-ctrl button{width:20px;height:20px;border-radius:6px;border:1px solid var(--border);
+  background:var(--panel);color:var(--muted);cursor:pointer;font-size:12px;line-height:1;padding:0;}
+.node-ctrl .ctrl-lvl{font-size:10px;color:var(--accent);font-weight:700;padding:0 2px;}
+
+#zoomControls{position:absolute;right:14px;bottom:14px;display:flex;flex-direction:column;
+  gap:6px;z-index:10;}
+#zoomControls button{width:34px;height:34px;border-radius:10px;border:1px solid var(--border);
+  background:var(--panel);box-shadow:var(--shadow);cursor:pointer;font-size:15px;color:var(--text);}
+
+/* ---------- renderer styles ---------- */
+.r-keywords{display:flex;flex-wrap:wrap;gap:.35em .6em;align-content:center;height:100%;}
+.r-keywords span{font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.12;}
+/* essence text behaves like map labels: counter-scale so it stays readable at any zoom.
+   width is inverse-compensated so line wrapping stays inside the node. */
+#world .node-content.r-keywords{overflow:visible;transform:scale(var(--counter-kw,1));
+  transform-origin:0 0;width:calc(100%/var(--counter-kw,1));}
+#world .node-content.r-keywords.clipped::after{content:none;}
+.r-text{font-size:14.5px;}
+.r-text p{margin:0 0 .5em;}
+.r-text ul{margin:.15em 0 .5em 1.15em;padding:0;}
+.r-text a{color:var(--accent);}
+.r-table-wrap{overflow-x:auto;max-width:100%;}
+.r-table{border-collapse:collapse;font-size:12.5px;width:100%;}
+.r-table th,.r-table td{border-bottom:1px solid var(--border);padding:4px 8px;
+  text-align:left;white-space:nowrap;}
+.r-table th{color:var(--muted);font-weight:600;}
+.r-compare{display:flex;gap:14px;height:100%;}
+.r-compare-col{flex:1;min-width:0;}
+.r-compare-col h4{margin:0 0 6px;font-size:12.5px;}
+.r-compare-col ul{margin:0;padding-left:1.1em;font-size:12px;}
+.r-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;}
+.r-cards .card{background:var(--bg);border:1px solid var(--border);border-radius:9px;
+  padding:8px 10px;}
+.r-cards .card h5{margin:0 0 4px;font-size:12px;}
+.r-cards .card p{margin:0;font-size:11px;color:var(--muted);}
+.r-raw{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;
+  white-space:pre-wrap;word-break:break-word;margin:0;}
+.r-mermaid-fallback{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;
+  background:var(--bg);padding:8px;border-radius:6px;white-space:pre;overflow:auto;margin:0;}
+.r-empty{color:var(--muted);font-size:12px;}
+code{background:var(--bg);border-radius:4px;padding:.05em .3em;font-size:.92em;
+  font-family:ui-monospace,Menlo,Consolas,monospace;}
+
+/* ---------- list view (editorial, matches template.html) ---------- */
+#listView{position:relative;flex:1;overflow:auto;display:none;
+  font-size:17px;line-height:1.55;}
+#listControls{position:sticky;top:0;background:var(--bg);padding:12px 0 10px;
+  display:block;z-index:5;max-width:68ch;margin:0 auto;}
+#listControlsInner{display:flex;align-items:center;gap:12px;padding:0 16px;}
+#listSlider{flex:1;accent-color:var(--accent);cursor:pointer;height:22px;}
+#listSliderLabel{font-size:12.5px;color:var(--muted);white-space:nowrap;}
+#listItems{max-width:68ch;margin:0 auto;padding:6px 16px 90px;}
+.list-item{margin:0;}
+.list-item-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  margin:26px 0 6px;}
+.list-item-head h3{margin:0;font-size:1.02em;font-weight:600;}
+.list-lvl{font-size:.8em;color:var(--muted);white-space:nowrap;}
+.list-item-body{margin-top:0;overflow:hidden;transition:opacity .18s ease,height .22s ease;}
+.list-item-body p{margin:0 0 10px;}
+.list-edges{margin:8px 0 0;font-size:.85em;color:var(--muted);}
+/* StretchText-style inline expansion: deeper content sits in a softly highlighted block */
+.stretch-exp{background:color-mix(in srgb,var(--accent) 6%,transparent);
+  border-left:2px solid color-mix(in srgb,var(--accent) 45%,transparent);
+  border-radius:0 8px 8px 0;padding:10px 12px;margin:6px 0 10px;}
+.stretch-exp .stretch-exp{background:color-mix(in srgb,var(--accent) 10%,transparent);}
+.expander{display:inline-block;cursor:pointer;user-select:none;border:none;font:inherit;
+  font-size:.85em;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);
+  border-radius:6px;padding:1px 8px;margin:0 4px 10px 0;}
+.expander:hover{background:color-mix(in srgb,var(--accent) 18%,transparent);}
+
+/* ---------- help overlay ---------- */
+#helpOverlay{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;
+  align-items:center;justify-content:center;z-index:50;}
+#helpOverlay .box{background:var(--panel);border-radius:14px;max-width:420px;width:90%;
+  padding:22px 24px;box-shadow:var(--shadow);}
+#helpOverlay h2{margin:0 0 10px;font-size:16px;}
+#helpOverlay p{margin:0 0 8px;font-size:13px;color:var(--muted);}
+#helpOverlay ul{margin:0 0 8px;padding-left:1.2em;font-size:13px;}
+#helpOverlay li{margin:3px 0;}
+#helpOverlay button{margin-top:10px;border:1px solid var(--border);background:var(--bg);
+  padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px;}
+[hidden]{display:none !important;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="title"></div>
+    <div id="levelLock" class="segmented"></div>
+    <div id="levelIndicator"></div>
+    <div id="viewToggle">
+      <button data-view="canvas">Canvas</button>
+      <button data-view="list">List</button>
+    </div>
+    <button id="helpBtn" title="Help (?)">?</button>
+  </div>
+
+  <div id="canvasView">
+    <div id="viewport">
+      <div id="world">
+        <div id="groupsLayer"></div>
+        <svg id="edgesLayer"></svg>
+        <div id="nodesLayer"></div>
+      </div>
+    </div>
+    <div id="zoomControls">
+      <button id="zoomIn" title="Zoom in">+</button>
+      <button id="zoomOut" title="Zoom out">&minus;</button>
+      <button id="zoomFit" title="Fit">&#10530;</button>
+    </div>
+  </div>
+
+  <div id="listView">
+    <div id="listControls">
+      <div id="listControlsInner">
+        <span style="font-size:11px;color:var(--muted)">Level</span>
+        <input type="range" id="listSlider" min="1" max="3" value="2" step="1">
+        <span id="listSliderLabel"></span>
+      </div>
+    </div>
+    <div id="listItems"></div>
+  </div>
+</div>
+
+<noscript>
+  <div style="position:fixed;top:0;left:0;right:0;z-index:99999;background:#c62828;color:#fff;
+    font:12px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;padding:8px 12px;">
+    JavaScript é necessário para este visualizador — abra o arquivo num navegador com JS habilitado.
+  </div>
+</noscript>
+
+<div id="helpOverlay" hidden>
+  <div class="box">
+    <h2>Semantic zoom</h2>
+    <p>Zooming out doesn't shrink the text — it swaps in a more abstract view.
+       Zoom in for detail, out for the big picture.</p>
+    <ul>
+      <li><b>Wheel / pinch</b> — zoom</li>
+      <li><b>Drag / touch-drag</b> — pan</li>
+      <li><b>Double-click a node</b> — jump one level deeper, centered</li>
+      <li><b>1..N / Auto</b> — lock the level or follow zoom automatically</li>
+      <li><b>List view</b> — same content, one global slider, click a card to expand it</li>
+    </ul>
+    <button id="helpClose">Close (Esc)</button>
+  </div>
+</div>
+
+<script type="application/json" id="stretch-data">
+{
+  "meta": {
+    "title": "Generic web app architecture (demo)",
+    "zoomBands": [0.5, 1.1],
+    "defaultView": "canvas"
+  },
+  "nodes": [
+    { "id": "g-edge", "type": "group", "x": -40, "y": -40, "width": 400, "height": 300, "label": "Edge" },
+    { "id": "g-backend", "type": "group", "x": 420, "y": -40, "width": 760, "height": 520, "label": "Backend" },
+
+    { "id": "client", "type": "text", "x": 0, "y": 20, "width": 300, "height": 200,
+      "text": "Client (app/web)",
+      "levels": {
+        "1": { "type": "keywords", "data": ["Client", "App / Web"] },
+        "2": { "type": "text", "data": "User-facing interface: mobile app and web SPA, both talking to the API over **HTTPS**." },
+        "3": { "type": "cards", "data": { "items": [
+          { "title": "Mobile app", "body": "iOS/Android, local cache" },
+          { "title": "Web SPA", "body": "React, service worker" }
+        ] } }
+      }
+    },
+    { "id": "api", "type": "text", "x": 460, "y": 20, "width": 300, "height": 200,
+      "text": "API",
+      "levels": {
+        "1": { "type": "keywords", "data": ["API", "HTTP gateway"] },
+        "2": { "type": "text", "data": "REST API layer: authenticates requests, validates payloads and routes to internal services." },
+        "3": { "type": "table", "data": { "cols": ["route", "method"], "rows": [
+          ["/users", "GET"], ["/orders", "POST"], ["/health", "GET"]
+        ] } }
+      }
+    },
+    { "id": "database", "type": "text", "x": 800, "y": 20, "width": 300, "height": 200,
+      "text": "Database",
+      "levels": {
+        "1": { "type": "keywords", "data": ["Database", "Postgres"] },
+        "2": { "type": "text", "data": "Primary relational store: users, orders and transactional history." },
+        "3": { "type": "table", "data": { "cols": ["table", "rows~"], "rows": [
+          ["users", "12k"], ["orders", "54k"]
+        ] } }
+      }
+    },
+    { "id": "cache", "type": "text", "x": 460, "y": 280, "width": 300, "height": 200,
+      "text": "Cache",
+      "levels": {
+        "1": { "type": "keywords", "data": ["Cache", "Redis"] },
+        "2": { "type": "text", "data": "In-memory cache layer to cut latency on frequent reads." },
+        "3": { "type": "raw", "data": "SET user:42 '{\"name\":\"Ana\"}' EX 300" }
+      }
+    },
+    { "id": "queue", "type": "text", "x": 800, "y": 280, "width": 300, "height": 200,
+      "text": "Job queue",
+      "levels": {
+        "1": { "type": "keywords", "data": ["Queue", "Async jobs"] },
+        "2": { "type": "text", "data": "Background processing: email sending, report generation, heavy tasks." },
+        "3": { "type": "compare", "data": { "items": [
+          { "title": "Sync", "points": ["Immediate response", "Blocks the request"] },
+          { "title": "Async", "points": ["Fast response", "Processed in background"] }
+        ] } }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "fromNode": "client", "toNode": "api", "label": "HTTPS" },
+    { "id": "e2", "fromNode": "api", "toNode": "database", "label": "SQL" },
+    { "id": "e3", "fromNode": "api", "toNode": "queue", "label": "publishes job" }
+  ]
+}
+</script>
+
+<script>
+(function(){
+"use strict";
+
+/* ================= tunables ================= */
+// Map-style counter-scale: annotations shrink less than geometry on zoom out.
+const COUNTER_EXP = -0.6;   // exponent applied to scale
+const COUNTER_MIN = 1;      // never shrink annotations below their base size
+const COUNTER_MAX = 6;      // cap growth so labels don't take over at extreme zoom-out
+const EDGE_BASE_STROKE = 1.5;
+
+/* ================= utils ================= */
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+// applies markup to an ALREADY escaped string
+function inlineMd(t){
+  t = t.replace(/`([^`]+)`/g,'<code>$1</code>');
+  t = t.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  t = t.replace(/\*([^*]+)\*/g,'<em>$1</em>');
+  t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g,function(all,txt,url){
+    if(/^(https?:|mailto:)/i.test(url)) return '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+txt+'</a>';
+    return txt;
+  });
+  return t;
+}
+function mdInline(raw){ return inlineMd(escapeHtml(String(raw==null?'':raw))); }
+// minimal markdown block: paragraphs + "- " lists, bold/italic/code/links inline
+function mdBlock(raw){
+  const lines = String(raw==null?'':raw).split(/\n/);
+  let html='', inList=false;
+  for(const line of lines){
+    const m = line.match(/^\s*-\s+(.*)/);
+    if(m){
+      if(!inList){ html+='<ul>'; inList=true; }
+      html += '<li>'+mdInline(m[1])+'</li>';
+    } else {
+      if(inList){ html+='</ul>'; inList=false; }
+      if(line.trim()!=='') html += '<p>'+mdInline(line)+'</p>';
+    }
+  }
+  if(inList) html+='</ul>';
+  return html;
+}
+const COLOR_PRESET = {'1':'#e0616b','2':'#e08a3c','3':'#dcc23c','4':'#4caf7d','5':'#3ea6d8','6':'#8a6fd8'};
+function canvasColor(c){ return COLOR_PRESET[c] || c; }
+
+/* ================= renderer catalog ================= */
+const renderers = {
+  keywords(data){
+    const list = Array.isArray(data) ? data : [String(data)];
+    return '<div class="r-keywords">'+list.map(w=>'<span>'+escapeHtml(w)+'</span>').join('')+'</div>';
+  },
+  text(data){ return '<div class="r-text">'+mdBlock(data)+'</div>'; },
+  table(data){
+    const cols = (data && data.cols) || [];
+    const rows = (data && data.rows) || [];
+    let h = '<div class="r-table-wrap"><table class="r-table"><thead><tr>';
+    h += cols.map(c=>'<th>'+escapeHtml(c)+'</th>').join('') + '</tr></thead><tbody>';
+    rows.forEach(r=>{ h += '<tr>'+r.map(c=>'<td>'+escapeHtml(String(c))+'</td>').join('')+'</tr>'; });
+    h += '</tbody></table></div>';
+    return h;
+  },
+  compare(data){
+    const items = (data && data.items) || [];
+    return '<div class="r-compare">'+items.map(it=>
+      '<div class="r-compare-col"><h4>'+escapeHtml(it.title||'')+'</h4><ul>'+
+      (it.points||[]).map(p=>'<li>'+mdInline(p)+'</li>').join('')+'</ul></div>'
+    ).join('')+'</div>';
+  },
+  cards(data){
+    const items = (data && data.items) || [];
+    return '<div class="r-cards">'+items.map(it=>
+      '<div class="card"><h5>'+escapeHtml(it.title||'')+'</h5><p>'+mdInline(it.body||'')+'</p></div>'
+    ).join('')+'</div>';
+  },
+  raw(data){ return '<pre class="r-raw">'+escapeHtml(typeof data==='string'?data:JSON.stringify(data,null,2))+'</pre>'; },
+  html(data){ return String(data==null?'':data); }, // trusted: authored alongside this artifact
+  mermaid(data){
+    const code = String(data==null?'':data);
+    if(window.mermaid){ return '<div class="mermaid">'+escapeHtml(code)+'</div>'; }
+    return '<pre class="r-mermaid-fallback">'+escapeHtml(code)+'</pre>';
+  }
+};
+function renderPayload(payload){
+  if(!payload) return '<div class="r-empty">&mdash;</div>';
+  const fn = renderers[payload.type];
+  if(!fn) return '<pre class="r-raw">'+escapeHtml(JSON.stringify(payload,null,2))+'</pre>';
+  try{ return fn(payload.data); }
+  catch(e){ return '<div class="r-empty">render error</div>'; }
+}
+
+/* ================= data load & normalize ================= */
+const dataEl = document.getElementById('stretch-data');
+let data;
+try{ data = JSON.parse(dataEl.textContent); }catch(e){ data = {meta:{},nodes:[],edges:[]}; }
+data.meta = data.meta || {};
+data.nodes = data.nodes || [];
+data.edges = data.edges || [];
+const bands = (Array.isArray(data.meta.zoomBands) && data.meta.zoomBands.length ? data.meta.zoomBands.slice() : [0.5,1]).sort((a,b)=>a-b);
+const maxLevel = bands.length + 1;
+
+// auto-layout: place any node missing x/y in a simple non-overlapping grid
+(function autoLayout(){
+  const groups = data.nodes.filter(n=>n.type==='group');
+  let groupY = 0;
+  groups.forEach(g=>{
+    if(g.width==null) g.width=760;
+    if(g.height==null) g.height=420;
+    if(g.x==null) g.x=0;
+    if(g.y==null){ g.y=groupY; groupY += g.height+60; }
+  });
+  const missing = data.nodes.filter(n=>n.type!=='group' && (n.x==null || n.y==null));
+  const cols = Math.max(1, Math.ceil(Math.sqrt(missing.length||1)));
+  const cellW=300, cellH=200, gap=40, startY = groupY + (groupY?40:0);
+  missing.forEach((n,i)=>{
+    if(n.width==null) n.width=260;
+    if(n.height==null) n.height=160;
+    const col=i%cols, row=Math.floor(i/cols);
+    n.x = col*(cellW+gap);
+    n.y = startY + row*(cellH+gap);
+  });
+  data.nodes.forEach(n=>{
+    if(n.width==null) n.width = n.type==='group' ? 760 : 260;
+    if(n.height==null) n.height = n.type==='group' ? 420 : 160;
+  });
+})();
+
+const nodeById = {};
+data.nodes.forEach(n=>{ nodeById[n.id]=n; });
+const contentNodes = data.nodes.filter(n=>n.type!=='group');
+const groupNodes = data.nodes.filter(n=>n.type==='group');
+// node id -> list of connected node titles (for the list view's "connects:" footer)
+const edgesByNode = {};
+data.edges.forEach(e=>{
+  const from = nodeById[e.fromNode], to = nodeById[e.toNode];
+  if(!from || !to) return;
+  (edgesByNode[from.id] = edgesByNode[from.id]||[]).push(titleOf(to));
+  (edgesByNode[to.id] = edgesByNode[to.id]||[]).push(titleOf(from));
+});
+
+function resolveNodeLevel(node, level){
+  if(!node.levels){ return { type:'text', data: node.text || node.label || '' }; }
+  for(let l=level; l>=1; l--){ if(node.levels[l]) return node.levels[l]; }
+  for(let l=level+1; l<=maxLevel; l++){ if(node.levels[l]) return node.levels[l]; }
+  return { type:'text', data: node.text || '' };
+}
+// first line of `text` (or label/id) — the persistent node header
+function titleOf(node){
+  const raw = node.text || node.label || node.id || '';
+  return String(raw).split(/\n/)[0];
+}
+// avoid duplicating the title inside a keywords payload when keywords[0] ≈ title
+function displayPayload(node, payload){
+  if(payload && payload.type==='keywords' && Array.isArray(payload.data) && payload.data.length){
+    const t = titleOf(node).trim().toLowerCase();
+    const first = String(payload.data[0]).trim().toLowerCase();
+    if(t && first===t){
+      const rest = payload.data.slice(1);
+      return rest.length ? { type:'keywords', data: rest } : { type:'text', data:'' };
+    }
+  }
+  return payload;
+}
+
+/* ================= state ================= */
+const VIEW_KEY = 'stretch-canvas-engine-view';
+// sandboxed iframes (embedded viewers) throw on localStorage access — never let that kill the app
+const store = {
+  get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+};
+let view = store.get(VIEW_KEY) || data.meta.defaultView || 'canvas';
+let scale = 1, panX = 0, panY = 0;
+let currentZoomLevel = 1;      // level implied purely by scale + hysteresis
+let lockLevel = null;          // null = auto
+let lastRenderedLevel = null;
+let listLevelValue = clamp(Math.ceil(maxLevel/2), 1, maxLevel);
+const depthMap = new Map();     // list view: extra levels revealed inline per node
+const nodeOverride = new Map(); // canvas: per-node absolute level override
+const MIN_SCALE = 0.1, MAX_SCALE = 4;
+
+/* ================= dom refs ================= */
+const titleEl = document.getElementById('title');
+const levelLockEl = document.getElementById('levelLock');
+const levelIndicatorEl = document.getElementById('levelIndicator');
+const viewToggleEl = document.getElementById('viewToggle');
+const canvasViewEl = document.getElementById('canvasView');
+const listViewEl = document.getElementById('listView');
+const viewportEl = document.getElementById('viewport');
+const worldEl = document.getElementById('world');
+const groupsLayerEl = document.getElementById('groupsLayer');
+const nodesLayerEl = document.getElementById('nodesLayer');
+const edgesLayerEl = document.getElementById('edgesLayer');
+const listSliderEl = document.getElementById('listSlider');
+const listSliderLabelEl = document.getElementById('listSliderLabel');
+const listItemsEl = document.getElementById('listItems');
+const helpOverlayEl = document.getElementById('helpOverlay');
+
+titleEl.textContent = data.meta.title || 'Stretch canvas';
+
+/* ================= level lock hysteresis ================= */
+function computeLevel(sc, prevLevel){
+  let lvl = clamp(prevLevel,1,maxLevel);
+  while(lvl < maxLevel && sc > bands[lvl-1]*1.05) lvl++;
+  while(lvl > 1 && sc < bands[lvl-2]*0.95) lvl--;
+  return lvl;
+}
+function effectiveLevel(){ return lockLevel!=null ? lockLevel : currentZoomLevel; }
+
+/* ================= canvas build ================= */
+function buildCanvas(){
+  groupsLayerEl.innerHTML = '';
+  nodesLayerEl.innerHTML = '';
+  groupNodes.forEach(g=>{
+    const el = document.createElement('div');
+    el.className = 'group-rect';
+    el.style.cssText = 'left:'+g.x+'px;top:'+g.y+'px;width:'+g.width+'px;height:'+g.height+'px;';
+    if(g.color) el.style.borderColor = canvasColor(g.color);
+    el.innerHTML = '<span class="group-label">'+escapeHtml(g.label||g.text||'')+'</span>';
+    groupsLayerEl.appendChild(el);
+  });
+  contentNodes.forEach(n=>{
+    n.heightMax = Math.max(n.height, 440); // authored height acts as soft baseline; growth is capped
+    const el = document.createElement('div');
+    el.className = 'node';
+    el.dataset.id = n.id;
+    el.style.cssText = 'left:'+n.x+'px;top:'+n.y+'px;width:'+n.width+'px;height:'+n.height+'px;';
+    if(n.color) el.style.borderColor = canvasColor(n.color);
+    const title = document.createElement('div');
+    title.className = 'node-title';
+    title.textContent = titleOf(n);
+    el.appendChild(title);
+    const content = document.createElement('div');
+    content.className = 'node-content';
+    el.appendChild(content);
+    const ctrl = document.createElement('div');
+    ctrl.className = 'node-ctrl';
+    ctrl.innerHTML = '<button data-d="-1" title="less detail">&minus;</button>'+
+      '<span class="ctrl-lvl"></span><button data-d="1" title="more detail">+</button>';
+    ctrl.addEventListener('pointerdown', e=>e.stopPropagation());
+    ctrl.addEventListener('click', e=>{
+      const b = e.target.closest('button[data-d]');
+      if(!b) return;
+      e.stopPropagation();
+      const eff = effectiveLevel();
+      const cur = nodeOverride.has(n.id) ? nodeOverride.get(n.id) : eff;
+      const next = clamp(cur + Number(b.dataset.d), 1, maxLevel);
+      if(next === eff) nodeOverride.delete(n.id); else nodeOverride.set(n.id, next);
+      renderNode(el, n, false);
+    });
+    el.appendChild(ctrl);
+    el.addEventListener('dblclick', ()=>zoomToNode(n));
+    nodesLayerEl.appendChild(el);
+  });
+  buildEdges();
+}
+/* auto-height: after content renders, fit the card to its content (small text = small card) */
+let edgeRebuildQueued = false;
+function fitNodeHeight(el, node){
+  el.style.height = 'auto';
+  const h = clamp(el.scrollHeight + 2, 64, node.heightMax);
+  el.style.height = h + 'px';
+  if(Math.abs(h - node.height) > 1){
+    node.height = h;
+    if(!edgeRebuildQueued){
+      edgeRebuildQueued = true;
+      requestAnimationFrame(()=>{ edgeRebuildQueued = false; buildEdges(); });
+    }
+  }
+}
+function rectAnchor(node, tx, ty){
+  const cx=node.x+node.width/2, cy=node.y+node.height/2;
+  const dx=tx-cx, dy=ty-cy;
+  if(!dx && !dy) return {x:cx,y:cy};
+  const hw=node.width/2, hh=node.height/2;
+  const s = Math.min(hw/Math.abs(dx||1e-6), hh/Math.abs(dy||1e-6));
+  return { x:cx+dx*s, y:cy+dy*s };
+}
+function buildEdges(){
+  let svg = '';
+  data.edges.forEach(e=>{
+    const from = nodeById[e.fromNode], to = nodeById[e.toNode];
+    if(!from || !to) return;
+    const fc = {x:from.x+from.width/2, y:from.y+from.height/2};
+    const tc = {x:to.x+to.width/2, y:to.y+to.height/2};
+    const p1 = rectAnchor(from, tc.x, tc.y);
+    const p2 = rectAnchor(to, fc.x, fc.y);
+    const mx=(p1.x+p2.x)/2, my=(p1.y+p2.y)/2;
+    const dx=p2.x-p1.x, dy=p2.y-p1.y, len=Math.hypot(dx,dy)||1;
+    const nx=-dy/len, ny=dx/len, off=Math.min(36,len*0.15);
+    const cx=mx+nx*off, cy=my+ny*off;
+    svg += '<path class="edge-path" d="M'+p1.x+' '+p1.y+' Q '+cx+' '+cy+' '+p2.x+' '+p2.y+
+      '" fill="none" stroke="var(--border)"/>';
+    if(e.label){
+      // outer <g> places the label at its true anchor (static); inner <g> is
+      // counter-scaled around that same anchor (local 0,0), so it stays centered.
+      const w = Math.min(180, e.label.length*6.5+14);
+      svg += '<g class="edge-label" transform="translate('+cx+','+cy+')">'+
+        '<g class="edge-label-inner">'+
+        '<rect x="'+(-w/2)+'" y="-9" width="'+w+'" height="18" rx="9" fill="var(--panel)" stroke="var(--border)"/>'+
+        '<text x="0" y="4" text-anchor="middle" font-size="10.5" fill="var(--muted)">'+
+        escapeHtml(e.label)+'</text></g></g>';
+    }
+  });
+  edgesLayerEl.innerHTML = svg;
+}
+
+/* ================= content rendering (crossfade) ================= */
+function crossfadeSwap(el, html, type, immediate, after){
+  const apply = ()=>{
+    el.innerHTML = html;
+    el.className = 'node-content r-'+type;
+    if(after) after();
+    requestAnimationFrame(()=>{
+      el.classList.toggle('clipped', el.scrollHeight > el.clientHeight + 2);
+      el.style.opacity = 1;
+      if(type==='mermaid' && window.mermaid){
+        try{ window.mermaid.init(undefined, el.querySelectorAll('.mermaid')); }catch(err){}
+      }
+    });
+  };
+  if(immediate){ apply(); return; }
+  el.style.opacity = 0;
+  setTimeout(apply, 150);
+}
+function renderNode(el, node, immediate){
+  const eff = effectiveLevel();
+  const lvl = nodeOverride.has(node.id) ? nodeOverride.get(node.id) : eff;
+  const payload = displayPayload(node, resolveNodeLevel(node, lvl));
+  crossfadeSwap(el.querySelector('.node-content'), renderPayload(payload), payload.type, immediate,
+    ()=>fitNodeHeight(el, node));
+  const ctrl = el.querySelector('.node-ctrl');
+  if(ctrl){
+    const overridden = nodeOverride.has(node.id);
+    ctrl.classList.toggle('pinned', overridden);
+    ctrl.querySelector('.ctrl-lvl').textContent = overridden ? 'L'+lvl : '';
+  }
+}
+function renderNodesContent(level, immediate){
+  nodesLayerEl.querySelectorAll('.node').forEach(el=>{
+    renderNode(el, nodeById[el.dataset.id], immediate);
+  });
+}
+function updateLevel(immediate){
+  currentZoomLevel = computeLevel(scale, currentZoomLevel);
+  const eff = effectiveLevel();
+  if(eff !== lastRenderedLevel){
+    lastRenderedLevel = eff;
+    renderNodesContent(eff, immediate);
+  }
+  levelIndicatorEl.textContent = 'level '+eff+'/'+maxLevel+' · '+(lockLevel!=null?'locked':'auto');
+  updateLockUI();
+}
+
+/* ================= pan / zoom ================= */
+function applyTransform(){
+  worldEl.style.transform = 'translate('+panX+'px,'+panY+'px) scale('+scale+')';
+  const counter = clamp(Math.pow(scale, COUNTER_EXP), COUNTER_MIN, COUNTER_MAX);
+  // essence (keywords) grows less than titles/labels: it's bigger to begin with,
+  // and overflowing into neighbor nodes reads worse than being slightly small
+  worldEl.style.setProperty('--counter-kw', Math.min(counter, 3.5));
+  worldEl.style.setProperty('--counter', counter);
+  worldEl.style.setProperty('--edge-w', (EDGE_BASE_STROKE/Math.max(scale,0.5)).toFixed(2)+'px');
+}
+function zoomAt(cx, cy, factor){
+  const newScale = clamp(scale*factor, MIN_SCALE, MAX_SCALE);
+  const wx = (cx-panX)/scale, wy = (cy-panY)/scale;
+  scale = newScale;
+  panX = cx - wx*scale;
+  panY = cy - wy*scale;
+  applyTransform();
+  updateLevel(false);
+}
+function getBBox(){
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  data.nodes.forEach(n=>{
+    minX=Math.min(minX,n.x); minY=Math.min(minY,n.y);
+    maxX=Math.max(maxX,n.x+n.width); maxY=Math.max(maxY,n.y+n.height);
+  });
+  if(!isFinite(minX)){ minX=minY=0; maxX=maxY=100; }
+  return {minX,minY,maxX,maxY};
+}
+function fitToScreen(){
+  const b = getBBox();
+  const vw = viewportEl.clientWidth || 800, vh = viewportEl.clientHeight || 600;
+  const pad = 60;
+  const bw = Math.max(1,b.maxX-b.minX), bh = Math.max(1,b.maxY-b.minY);
+  scale = clamp(Math.min((vw-pad*2)/bw, (vh-pad*2)/bh), MIN_SCALE, MAX_SCALE);
+  panX = vw/2 - (b.minX+bw/2)*scale;
+  panY = vh/2 - (b.minY+bh/2)*scale;
+  applyTransform();
+  currentZoomLevel = computeLevel(scale, 1);
+  lastRenderedLevel = null;
+  updateLevel(true);
+}
+function zoomToNode(node){
+  const eff = effectiveLevel();
+  if(eff >= maxLevel) return;
+  const boundary = bands[eff-1]*1.08;
+  const nextBoundary = (eff < bands.length) ? bands[eff] : boundary*1.8;
+  scale = clamp((boundary+nextBoundary)/2, MIN_SCALE, MAX_SCALE);
+  const vw = viewportEl.clientWidth, vh = viewportEl.clientHeight;
+  panX = vw/2 - (node.x+node.width/2)*scale;
+  panY = vh/2 - (node.y+node.height/2)*scale;
+  applyTransform();
+  if(lockLevel!=null) lockLevel = null;
+  currentZoomLevel = computeLevel(scale, eff);
+  updateLevel(false);
+}
+
+/* pointer-based drag pan + pinch zoom (covers mouse + touch) */
+const pointers = new Map();
+let dragState = null, pinchState = null;
+viewportEl.addEventListener('pointerdown', e=>{
+  viewportEl.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, {x:e.clientX,y:e.clientY});
+  if(pointers.size===1){
+    dragState = {id:e.pointerId, lastX:e.clientX, lastY:e.clientY};
+    viewportEl.classList.add('dragging');
+  } else if(pointers.size===2){
+    dragState = null;
+    const pts=[...pointers.values()];
+    pinchState = { dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),
+      midX:(pts[0].x+pts[1].x)/2, midY:(pts[0].y+pts[1].y)/2 };
+  }
+});
+window.addEventListener('pointermove', e=>{
+  if(!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, {x:e.clientX,y:e.clientY});
+  if(pointers.size===1 && dragState && e.pointerId===dragState.id){
+    panX += e.clientX-dragState.lastX;
+    panY += e.clientY-dragState.lastY;
+    dragState.lastX = e.clientX; dragState.lastY = e.clientY;
+    applyTransform();
+  } else if(pointers.size===2){
+    const pts=[...pointers.values()];
+    const dist = Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    const midX=(pts[0].x+pts[1].x)/2, midY=(pts[0].y+pts[1].y)/2;
+    if(pinchState){
+      const rect = viewportEl.getBoundingClientRect();
+      zoomAt(midX-rect.left, midY-rect.top, dist/pinchState.dist);
+      panX += midX-pinchState.midX; panY += midY-pinchState.midY;
+      applyTransform();
+    }
+    pinchState = {dist,midX,midY};
+  }
+});
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  if(pointers.size<2) pinchState=null;
+  if(dragState && e.pointerId===dragState.id) dragState=null;
+  if(pointers.size===1){
+    const entry=[...pointers.entries()][0];
+    dragState = {id:entry[0], lastX:entry[1].x, lastY:entry[1].y};
+  }
+  if(pointers.size===0) viewportEl.classList.remove('dragging');
+}
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
+viewportEl.addEventListener('wheel', e=>{
+  e.preventDefault();
+  const rect = viewportEl.getBoundingClientRect();
+  const factor = Math.exp(-e.deltaY*0.0015);
+  zoomAt(e.clientX-rect.left, e.clientY-rect.top, factor);
+}, {passive:false});
+
+document.getElementById('zoomIn').addEventListener('click', ()=>{
+  zoomAt(viewportEl.clientWidth/2, viewportEl.clientHeight/2, 1.25);
+});
+document.getElementById('zoomOut').addEventListener('click', ()=>{
+  zoomAt(viewportEl.clientWidth/2, viewportEl.clientHeight/2, 0.8);
+});
+document.getElementById('zoomFit').addEventListener('click', fitToScreen);
+
+/* ================= level lock UI ================= */
+function buildLockUI(){
+  levelLockEl.innerHTML = '';
+  for(let i=1;i<=maxLevel;i++){
+    const b = document.createElement('button');
+    b.textContent = i;
+    b.dataset.lvl = i;
+    b.addEventListener('click', ()=>setLock(i));
+    levelLockEl.appendChild(b);
+  }
+  const auto = document.createElement('button');
+  auto.textContent = 'Auto';
+  auto.dataset.lvl = 'auto';
+  auto.addEventListener('click', ()=>setLock(null));
+  levelLockEl.appendChild(auto);
+}
+function updateLockUI(){
+  [...levelLockEl.children].forEach(b=>{
+    const isAuto = b.dataset.lvl==='auto';
+    b.classList.toggle('active', isAuto ? lockLevel==null : Number(b.dataset.lvl)===lockLevel);
+  });
+}
+function setLock(v){
+  lockLevel = v;
+  lastRenderedLevel = null;
+  updateLevel(false);
+}
+
+/* ================= view toggle ================= */
+function applyView(){
+  const isCanvas = view==='canvas';
+  canvasViewEl.style.display = isCanvas ? '' : 'none';
+  listViewEl.style.display = isCanvas ? 'none' : 'block';
+  [...viewToggleEl.children].forEach(b=> b.classList.toggle('active', b.dataset.view===view));
+  if(!isCanvas) renderList();
+}
+viewToggleEl.addEventListener('click', e=>{
+  const btn = e.target.closest('button[data-view]');
+  if(!btn) return;
+  view = btn.dataset.view;
+  store.set(VIEW_KEY, view);
+  applyView();
+});
+
+/* ================= list view (editorial, template.html-style) ================= */
+function renderList(){
+  listSliderLabelEl.textContent = 'level '+listLevelValue+'/'+maxLevel;
+  listItemsEl.innerHTML = '';
+  contentNodes.forEach(node=>{
+    const base = listLevelValue;
+    const depth = clamp(depthMap.get(node.id)||0, 0, maxLevel-base);
+    const top = base + depth;
+    const item = document.createElement('section');
+    item.className = 'list-item';
+    const head = document.createElement('h3');
+    head.className = 'list-item-head';
+    head.innerHTML = '<span>'+escapeHtml(titleOf(node))+'</span>'+
+      '<span class="list-lvl">level '+(depth?base+'–'+top:base)+'/'+maxLevel+'</span>';
+    const body = document.createElement('div');
+    body.className = 'list-item-body';
+    // StretchText: base level as plain prose; each deeper level revealed inline
+    // inside a softly highlighted block, so depth reads as "opened" text.
+    let container = body;
+    for(let l=base; l<=top; l++){
+      const payload = displayPayload(node, resolveNodeLevel(node, l));
+      const block = document.createElement('div');
+      if(l>base) block.className = 'stretch-exp';
+      block.innerHTML = renderPayload(payload);
+      if(payload.type==='mermaid' && window.mermaid){
+        try{ window.mermaid.init(undefined, block.querySelectorAll('.mermaid')); }catch(e){}
+      }
+      container.appendChild(block);
+      container = block; // nest, so deeper levels tint progressively
+    }
+    // expand / collapse chips live inline at the end of the deepest shown block
+    if(top < maxLevel){
+      const more = document.createElement('button');
+      more.className = 'expander';
+      more.textContent = '+ '+'expand';
+      more.addEventListener('click', ()=>{ depthMap.set(node.id, depth+1); renderList(); });
+      container.appendChild(more);
+    }
+    if(depth > 0){
+      const less = document.createElement('button');
+      less.className = 'expander';
+      less.textContent = '− collapse';
+      less.addEventListener('click', ()=>{ depthMap.set(node.id, depth-1); renderList(); });
+      container.appendChild(less);
+    }
+    item.appendChild(head); item.appendChild(body);
+    const connections = edgesByNode[node.id];
+    if(connections && connections.length){
+      const foot = document.createElement('div');
+      foot.className = 'list-edges';
+      foot.textContent = '→ connects: '+connections.join(', ');
+      item.appendChild(foot);
+    }
+    listItemsEl.appendChild(item);
+    // smooth fade-in per item (height is naturally fluid; opacity carries the "transition" cue)
+    item.style.opacity = 0;
+    requestAnimationFrame(()=>{ item.style.transition = 'opacity .18s ease'; item.style.opacity = 1; });
+  });
+}
+listSliderEl.max = maxLevel;
+listSliderEl.value = listLevelValue;
+listSliderEl.addEventListener('input', ()=>{
+  listLevelValue = Number(listSliderEl.value);
+  depthMap.clear();
+  renderList();
+});
+
+/* ================= help overlay ================= */
+function toggleHelp(force){
+  const show = force!=null ? force : helpOverlayEl.hasAttribute('hidden');
+  if(show) helpOverlayEl.removeAttribute('hidden'); else helpOverlayEl.setAttribute('hidden','');
+}
+document.getElementById('helpBtn').addEventListener('click', ()=>toggleHelp(true));
+document.getElementById('helpClose').addEventListener('click', ()=>toggleHelp(false));
+helpOverlayEl.addEventListener('click', e=>{ if(e.target===helpOverlayEl) toggleHelp(false); });
+window.addEventListener('keydown', e=>{
+  const tag = (e.target && e.target.tagName) || '';
+  if(tag==='INPUT' || tag==='TEXTAREA') return;
+  if(e.key==='?') toggleHelp(true);
+  else if(e.key==='Escape') toggleHelp(false);
+});
+
+/* ================= init ================= */
+buildLockUI();
+buildCanvas();
+applyView();
+fitToScreen();
+window.addEventListener('resize', applyTransform);
+window.__stretchMounted = true;
+})();
+</script>
+</body>
+</html>

@@ -56,16 +56,50 @@ similarly, the artifact failed.
   the original excerpt, or a direct link (paper section, diff line).
 - Never fabricate: if a level asserts it, it must be locatable in the source.
 
-### 4. Assemble the artifact
+### 4. Assemble the artifact — pick the surface
 
-- Use `assets/template.html`: slider is the source of truth for the whole
-  page; clicking a section cycles only that section (focus + context).
+Two engines ship with this skill. **Never generate engine code — generate
+only data** and embed it into the engine file.
+
+| Surface | When | Engine |
+|---|---|---|
+| **Page** (linear) | narrative, argument, article, PR review | `assets/template.html` |
+| **Canvas** (spatial, semantic zoom) | architecture, systems, hierarchies, topologies — anything with a spatial/relational shape | `assets/canvas-engine.html` |
+
+**Page mode** — `assets/template.html`: slider is the source of truth for the
+whole page; clicking a section cycles only that section (focus + context).
 - Charts: the template ships an inline-SVG helper (bar / line / scatter) —
   no external libraries, immune to CSP.
 - Diagrams: `<pre class="mermaid">` blocks (see delivery notes below).
 - Design rules: no boxes or borders around text; expandable sections are
   accent-colored with a `+`/`−` prefix; mobile-first, ≥17px font; sticky
   slider without a visual box.
+
+**Canvas mode** — `assets/canvas-engine.html` (semantic zoom: zooming out
+swaps content for a more abstract projection — content changes, never just
+scales):
+
+1. Author the data as **JSON Canvas** (jsoncanvas.org) + a `levels`
+   extension per node — see the format documented in the engine's embedded
+   demo dataset. Level 1 = most abstract; each level is a `{type, data}`
+   renderer payload.
+2. Renderer catalog (the model picks a type + fills data, never writes
+   layout code): `keywords`, `text` (mini-markdown), `table`, `compare`,
+   `cards`, `raw`, `mermaid`, and `html` as the free-form escape hatch.
+   **If no type fits, use `html` and tell the user** — an escape used twice
+   is a candidate for promotion to a new built-in renderer.
+3. Save the `.canvas` file next to the user's notes when they use Obsidian
+   (it opens there natively; Obsidian ignores `meta`/`levels`). The
+   `.canvas` is the source of truth; the HTML is a disposable render.
+4. Produce the final artifact by replacing the content of
+   `<script type="application/json" id="stretch-data">` in a copy of
+   `canvas-engine.html` with the `.canvas` JSON. One file, works offline,
+   no dependencies.
+5. Give nodes explicit `x`/`y` when the spatial arrangement carries meaning
+   (flows left→right, layers top→bottom); omit them to let the engine
+   auto-layout.
+6. To edit later, patch the `.canvas` JSON (single node/level) and re-embed —
+   never regenerate the whole dataset.
 
 ### 5. Deliver — adapt to the environment
 
